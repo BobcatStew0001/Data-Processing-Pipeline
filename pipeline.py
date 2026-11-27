@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import matplotlib.pyplot as plt
 import pandas as pd
 
 
@@ -28,6 +31,12 @@ class DataPipeline:
         "sea": "seattle",
         "work from home": "remote",
     }
+
+    # Chart styling
+    CHART_COLOR = "#2a78d6"   # single-series blue
+    TEXT_PRIMARY = "#0b0b0b"
+    TEXT_SECONDARY = "#52514e"
+    GRID_COLOR = "#e4e3df"
 
     # Valid ranges for numeric columns
     SATISFACTION_MIN = 1
@@ -177,3 +186,97 @@ class DataPipeline:
         for step, count in self.cleaning_log.items():
             label = step.replace("_", " ").capitalize()
             print(f"  {label}: {count}")
+
+    # ------------------------------------------------------------------
+    # Analysis
+    # ------------------------------------------------------------------
+
+    def analyze(self):
+        """Perform analysis and return a summary dictionary.
+
+        NaN values in satisfaction_score and years_experience are skipped
+        automatically by mean() and corr().
+        """
+        by_dept = self.df.groupby("department")
+
+        avg_salary = by_dept["salary"].mean().round(2).sort_values(ascending=False)
+        avg_satisfaction = by_dept["satisfaction_score"].mean().round(2).sort_values(ascending=False)
+        headcount = self.df["office_location"].value_counts()
+        exp_salary_corr = self.df["years_experience"].corr(self.df["salary"])
+
+        # Additional insight: which office has the happiest employees
+        office_satisfaction = (
+            self.df.groupby("office_location")["satisfaction_score"]
+            .mean().round(2).sort_values(ascending=False)
+        )
+
+        self.results = {
+            "avg_salary_by_department": avg_salary.to_dict(),
+            "avg_satisfaction_by_department": avg_satisfaction.to_dict(),
+            "headcount_by_office": headcount.to_dict(),
+            "experience_salary_correlation": round(float(exp_salary_corr), 3),
+            "avg_satisfaction_by_office": office_satisfaction.to_dict(),
+            "most_satisfied_office": office_satisfaction.idxmax(),
+        }
+        return self.results
+
+    # ------------------------------------------------------------------
+    # Visualization
+    # ------------------------------------------------------------------
+
+    def visualize(self, output_path="output/charts.png"):
+        """Generate and save visualizations. Returns self for chaining.
+
+        Chart 1: bar chart of average salary by department
+        Chart 2: histogram of satisfaction scores (1-10)
+        """
+        if not hasattr(self, "results"):
+            self.analyze()  # Charts reuse the analysis numbers
+
+        fig, (ax_bar, ax_hist) = plt.subplots(1, 2, figsize=(13, 5.5))
+
+        # --- Chart 1: average salary by department (highest at top) ---
+        salaries = pd.Series(self.results["avg_salary_by_department"]).sort_values()
+        bars = ax_bar.barh(salaries.index, salaries.values, color=self.CHART_COLOR, height=0.6)
+        ax_bar.bar_label(
+            bars, labels=[f"${v / 1000:,.1f}K" for v in salaries.values],
+            padding=4, color=self.TEXT_SECONDARY, fontsize=9,
+        )
+        ax_bar.set_title("Average salary by department", loc="left",
+                         color=self.TEXT_PRIMARY, fontsize=12, fontweight="bold")
+        ax_bar.xaxis.set_major_formatter(lambda x, _: f"${x / 1000:,.0f}K")
+        ax_bar.set_xlim(0, salaries.max() * 1.15)  # Room for the value labels
+        ax_bar.grid(axis="x", color=self.GRID_COLOR, linewidth=0.8)
+
+        # --- Chart 2: satisfaction score distribution (one bin per score) ---
+        scores = self.df["satisfaction_score"].dropna()
+        bins = range(self.SATISFACTION_MIN, self.SATISFACTION_MAX + 2)  # edges 1..11
+        ax_hist.hist(scores, bins=bins, align="left", rwidth=0.85, color=self.CHART_COLOR)
+        ax_hist.set_xticks(range(self.SATISFACTION_MIN, self.SATISFACTION_MAX + 1))
+        ax_hist.set_title(f"Satisfaction score distribution (n={len(scores)})", loc="left",
+                          color=self.TEXT_PRIMARY, fontsize=12, fontweight="bold")
+        ax_hist.set_xlabel("Satisfaction score", color=self.TEXT_SECONDARY)
+        ax_hist.set_ylabel("Employees", color=self.TEXT_SECONDARY)
+        ax_hist.yaxis.get_major_locator().set_params(integer=True)  # Whole-number counts only
+        ax_hist.grid(axis="y", color=self.GRID_COLOR, linewidth=0.8)
+
+        # Shared recessive styling: grid behind bars, no box, muted ticks
+        for ax in (ax_bar, ax_hist):
+            ax.set_axisbelow(True)
+            ax.spines[["top", "right", "left"]].set_visible(False)
+            ax.spines["bottom"].set_color(self.GRID_COLOR)
+            ax.tick_params(colors=self.TEXT_SECONDARY, length=0)
+
+        fig.tight_layout()
+
+        try:
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            fig.savefig(output_path, dpi=150)
+            print(f"Charts saved to {output_path}")
+        except OSError as error:
+            print(f"Error: could not save charts to {output_path} ({error})")
+        finally:
+            plt.close(fig)  # Free memory even if saving failed
+
+        return self
+
