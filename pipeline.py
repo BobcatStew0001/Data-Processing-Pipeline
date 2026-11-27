@@ -1,3 +1,4 @@
+
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -280,3 +281,21 @@ class DataPipeline:
 
         return self
 
+    def export(self, output_path="output/clean_data.csv"):
+        """Save the cleaned data to a CSV file. Returns self for chaining."""
+        try:
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)  # Create output/ if missing
+            self.df.to_csv(output_path, index=False)  # index=False: no extra unnamed column
+            print(f"Cleaned data saved to {output_path} ({len(self.df)} rows)")
+        except OSError as error:
+            print(f"Error: could not save data to {output_path} ({error})")
+        return self
+
+    def run(self):
+        """Run the full pipeline: clean -> analyze -> visualize -> export.
+        Returns the analysis results dictionary so main.py can print it."""
+        self.clean()  # must run first: every later step needs clean data
+        results = self.analyze()  # returns a dict, so it can't be chained
+        self.visualize()  # reuses self.results; saves output/charts.png
+        self.export()  # saves output/clean_data.csv
+        return results
